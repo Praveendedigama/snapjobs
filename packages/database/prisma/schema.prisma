@@ -1,0 +1,487 @@
+// SnapJob — Complete Prisma Schema (PRD v2.1 §9)
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================
+// Enums
+// ============================================================
+
+enum UserRole {
+  SEEKER
+  RECRUITER
+  ADMIN
+}
+
+enum AccountStatus {
+  ACTIVE
+  SUSPENDED
+  BANNED
+  DEACTIVATED
+}
+
+enum SeekerVisibility {
+  ACTIVE
+  PASSIVE
+  HIDDEN
+}
+
+enum RecruiterRole {
+  OWNER
+  ADMIN
+  RECRUITER
+  VIEWER
+}
+
+enum CompanySize {
+  STARTUP
+  SMALL
+  MEDIUM
+  LARGE
+  ENTERPRISE
+}
+
+enum JobStatus {
+  DRAFT
+  PENDING_VERIFICATION
+  ACTIVE
+  CHANGES_REQUESTED
+  REJECTED
+  CLOSED
+  EXPIRED
+}
+
+enum JobType {
+  FULL_TIME
+  PART_TIME
+  CONTRACT
+  FREELANCE
+  INTERNSHIP
+}
+
+enum WorkMode {
+  ON_SITE
+  REMOTE
+  HYBRID
+}
+
+enum ApplicationStatus {
+  APPLIED
+  UNDER_REVIEW
+  SHORTLISTED
+  REVEAL_REQUESTED
+  REVEALED
+  INTERVIEW
+  OFFERED
+  HIRED
+  REJECTED
+  WITHDRAWN
+}
+
+enum RevealStatus {
+  PENDING_CONSENT
+  APPROVED
+  DECLINED
+  EXPIRED
+  REVOKED
+}
+
+enum RevealType {
+  STANDARD
+  FULL
+}
+
+enum ActorType {
+  SEEKER
+  RECRUITER
+  ADMIN
+  SYSTEM
+}
+
+enum CreditTxnType {
+  PURCHASE
+  REVEAL_HOLD
+  REVEAL_COMMIT
+  REVEAL_REFUND
+  JOB_POST
+  ADMIN_ADJUSTMENT
+  TRIAL_GRANT
+}
+
+enum NotificationType {
+  REVEAL_REQUEST
+  REVEAL_APPROVED
+  REVEAL_DECLINED
+  REVEAL_REVOKED
+  APPLICATION_STATUS
+  NEW_APPLICATION
+  NEW_MESSAGE
+  JOB_VERIFIED
+  SYSTEM
+}
+
+enum SkillProficiency {
+  BEGINNER
+  INTERMEDIATE
+  ADVANCED
+  EXPERT
+}
+
+// ============================================================
+// Core Models
+// ============================================================
+
+model User {
+  id            String        @id @default(cuid())
+  firebaseUid   String        @unique
+  email         String        @unique
+  role          UserRole
+  authEngineRef String?
+  status        AccountStatus @default(ACTIVE)
+  seeker        Seeker?
+  recruiter     Recruiter?
+  adminProfile  Admin?
+  createdAt     DateTime      @default(now())
+  lastLoginAt   DateTime?
+
+  @@index([role, status])
+}
+
+model Seeker {
+  id                        String           @id @default(cuid())
+  userId                    String           @unique
+  user                      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  displayName               String
+  phone                     String?
+  avatarUrl                 String?
+  locationDistrict          String
+  headline                  String?
+  bio                       String?
+  visibility                SeekerVisibility @default(ACTIVE)
+  salaryMin                 Int?
+  salaryMax                 Int?
+  yearsExperience           Float            @default(0)
+  blockedCompanyIds         String[]
+  freeApplicationsThisMonth Int              @default(0)
+  freeApplicationsResetAt   DateTime         @default(now())
+  workExperience            WorkExperience[]
+  education                 Education[]
+  skills                    SeekerSkill[]
+  cvs                       Cv[]
+  applications              Application[]
+  revealsReceived           Reveal[]         @relation("SeekerReveals")
+  notifications             Notification[]
+  conversationParticipants  ConversationParticipant[]
+  createdAt                 DateTime         @default(now())
+  updatedAt                 DateTime         @updatedAt
+}
+
+model WorkExperience {
+  id          String    @id @default(cuid())
+  seekerId    String
+  seeker      Seeker    @relation(fields: [seekerId], references: [id], onDelete: Cascade)
+  companyName String
+  jobTitle    String
+  industry    String?
+  startDate   DateTime
+  endDate     DateTime?
+  isCurrent   Boolean   @default(false)
+  description String?
+  createdAt   DateTime  @default(now())
+
+  @@index([seekerId])
+}
+
+model Education {
+  id              String    @id @default(cuid())
+  seekerId        String
+  seeker          Seeker    @relation(fields: [seekerId], references: [id], onDelete: Cascade)
+  institutionName String
+  degree          String
+  fieldOfStudy    String?
+  startDate       DateTime
+  endDate         DateTime?
+  grade           String?
+  createdAt       DateTime  @default(now())
+
+  @@index([seekerId])
+}
+
+model SeekerSkill {
+  id               String           @id @default(cuid())
+  seekerId         String
+  seeker           Seeker           @relation(fields: [seekerId], references: [id], onDelete: Cascade)
+  skillId          String
+  skill            Skill            @relation(fields: [skillId], references: [id])
+  yearsOfExperience Float?
+  proficiency      SkillProficiency?
+
+  @@unique([seekerId, skillId])
+}
+
+model Skill {
+  id       String        @id @default(cuid())
+  name     String        @unique
+  category String
+  seekers  SeekerSkill[]
+
+  @@index([category])
+}
+
+model Cv {
+  id           String        @id @default(cuid())
+  seekerId     String
+  seeker       Seeker        @relation(fields: [seekerId], references: [id], onDelete: Cascade)
+  fileName     String
+  fileUrl      String
+  fileSize     Int
+  isPrimary    Boolean       @default(false)
+  applications Application[]
+  createdAt    DateTime      @default(now())
+
+  @@index([seekerId])
+}
+
+// ============================================================
+// Recruiter & Company
+// ============================================================
+
+model Recruiter {
+  id               String        @id @default(cuid())
+  userId           String        @unique
+  user             User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  displayName      String
+  phone            String?
+  companyId        String
+  company          Company       @relation(fields: [companyId], references: [id])
+  role             RecruiterRole @default(RECRUITER)
+  mfaEnabled       Boolean       @default(false)
+  mockCreditBalance Int          @default(20)
+  revealsRequested Reveal[]      @relation("RecruiterReveals")
+  jobs             Job[]
+  notifications    Notification[] @relation("RecruiterNotifications")
+  conversationParticipants ConversationParticipant[] @relation("RecruiterConversations")
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+}
+
+model Company {
+  id               String      @id @default(cuid())
+  name             String
+  slug             String      @unique
+  logoUrl          String?
+  industry         String
+  companySize      CompanySize
+  website          String?
+  locationDistrict String
+  isVerified       Boolean     @default(false)
+  recruiters       Recruiter[]
+  jobs             Job[]
+  createdAt        DateTime    @default(now())
+  updatedAt        DateTime    @updatedAt
+}
+
+model Admin {
+  id     String @id @default(cuid())
+  userId String @unique
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+// ============================================================
+// Jobs & Applications
+// ============================================================
+
+model JobCategory {
+  id   String @id @default(cuid())
+  name String @unique
+  slug String @unique
+  jobs Job[]
+}
+
+model Job {
+  id                 String      @id @default(cuid())
+  companyId          String
+  recruiterId        String
+  slug               String      @unique
+  title              String
+  description        String
+  categoryId         String
+  category           JobCategory @relation(fields: [categoryId], references: [id])
+  jobType            JobType
+  workMode           WorkMode
+  locationDistrict   String
+  salaryMin          Int?
+  salaryMax          Int?
+  experienceMinYears Float       @default(0)
+  experienceMaxYears Float?
+  requiredSkills     Json
+  benefits           String[]
+  status             JobStatus   @default(PENDING_VERIFICATION)
+  verificationResult Json?
+  applicantCount     Int         @default(0)
+  publishedAt        DateTime?
+  expiresAt          DateTime
+  createdAt          DateTime    @default(now())
+  updatedAt          DateTime    @updatedAt
+  company            Company     @relation(fields: [companyId], references: [id])
+  recruiter          Recruiter   @relation(fields: [recruiterId], references: [id])
+  applications       Application[]
+  reveals            Reveal[]
+
+  @@index([status, publishedAt])
+  @@index([companyId])
+  @@index([categoryId])
+}
+
+model Application {
+  id              String            @id @default(cuid())
+  seekerId        String
+  seeker          Seeker            @relation(fields: [seekerId], references: [id])
+  jobId           String
+  job             Job               @relation(fields: [jobId], references: [id])
+  cvId            String
+  cv              Cv                @relation(fields: [cvId], references: [id])
+  coverLetter     String?
+  matchScore      Float             @default(0)
+  matchBreakdown  Json?
+  status          ApplicationStatus @default(APPLIED)
+  rejectionReason String?
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+
+  @@unique([seekerId, jobId])
+  @@index([jobId, status, matchScore])
+}
+
+// ============================================================
+// Privacy & Reveals
+// ============================================================
+
+model Reveal {
+  id              String       @id @default(cuid())
+  recruiterId     String
+  recruiter       Recruiter    @relation("RecruiterReveals", fields: [recruiterId], references: [id])
+  seekerId        String
+  seeker          Seeker       @relation("SeekerReveals", fields: [seekerId], references: [id])
+  jobId           String
+  job             Job          @relation(fields: [jobId], references: [id])
+  revealType      RevealType
+  status          RevealStatus @default(PENDING_CONSENT)
+  creditsCharged  Int
+  creditsRefunded Boolean      @default(false)
+  requestedAt     DateTime     @default(now())
+  respondedAt     DateTime?
+  expiresAt       DateTime
+  revokedAt       DateTime?
+
+  @@unique([recruiterId, seekerId, jobId])
+  @@index([seekerId, status])
+  @@index([status, expiresAt])
+}
+
+// ============================================================
+// Messaging
+// ============================================================
+
+model Conversation {
+  id           String                    @id @default(cuid())
+  revealId     String                    @unique
+  participants ConversationParticipant[]
+  messages     Message[]
+  isActive     Boolean                   @default(true)
+  createdAt    DateTime                  @default(now())
+  updatedAt    DateTime                  @updatedAt
+}
+
+model ConversationParticipant {
+  id              String       @id @default(cuid())
+  conversationId  String
+  conversation    Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  seekerId        String?
+  seeker          Seeker?      @relation(fields: [seekerId], references: [id])
+  recruiterId     String?
+  recruiter       Recruiter?   @relation("RecruiterConversations", fields: [recruiterId], references: [id])
+  lastReadAt      DateTime     @default(now())
+
+  @@unique([conversationId, seekerId])
+  @@unique([conversationId, recruiterId])
+}
+
+model Message {
+  id             String       @id @default(cuid())
+  conversationId String
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  senderType     ActorType
+  senderId       String
+  content        String
+  createdAt      DateTime     @default(now())
+
+  @@index([conversationId, createdAt])
+}
+
+// ============================================================
+// Notifications
+// ============================================================
+
+model Notification {
+  id          String           @id @default(cuid())
+  seekerId    String?
+  seeker      Seeker?          @relation(fields: [seekerId], references: [id], onDelete: Cascade)
+  recruiterId String?
+  recruiter   Recruiter?       @relation("RecruiterNotifications", fields: [recruiterId], references: [id], onDelete: Cascade)
+  type        NotificationType
+  title       String
+  body        String
+  data        Json?
+  isRead      Boolean          @default(false)
+  createdAt   DateTime         @default(now())
+
+  @@index([seekerId, isRead, createdAt])
+  @@index([recruiterId, isRead, createdAt])
+}
+
+// ============================================================
+// Credits
+// ============================================================
+
+model CreditTransaction {
+  id                String      @id @default(cuid())
+  userId            String
+  userType          ActorType
+  type              CreditTxnType
+  amount            Int
+  balanceAfter      Int
+  referenceType     String?
+  referenceId       String?
+  description       String
+  paymentGatewayRef String?
+  idempotencyKey    String      @unique
+  createdAt         DateTime    @default(now())
+
+  @@index([userId, createdAt])
+}
+
+// ============================================================
+// Audit
+// ============================================================
+
+model AuditLog {
+  id           String    @id @default(cuid())
+  actorId      String
+  actorType    ActorType
+  action       String
+  resourceType String
+  resourceId   String
+  details      Json
+  ipAddress    String?
+  userAgent    String?
+  createdAt    DateTime  @default(now())
+
+  @@index([actorId, createdAt])
+  @@index([resourceType, resourceId])
+}
